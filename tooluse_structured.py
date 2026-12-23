@@ -17,6 +17,7 @@ their schema (e.g. tx_ref is always a string, never missing).
 Run:  python tooluse_structured.py
 """
 import json                       # turn Python dicts into JSON text (tool results, pretty printing)
+import re                         # regular expressions: checks the input looks like "TXN1234"
 import sys                        # used below to fix how Windows prints text
 from typing import Literal        # Literal["A", "B"] = "this value may ONLY be A or B"
 
@@ -73,13 +74,16 @@ def check_core_ledger(tx_ref: str) -> str:
         "TXN1002": {"posted": False, "account": "0110928374", "hold_status": "REVERSED"},
         "TXN1003": {"posted": False, "account": "0220481920", "hold_status": "NONE"},
     }
+    
     record = mock_ledger.get(tx_ref.strip().upper())   # same clean-up as above
+    
     if not record:
         raise ValueError(f"No ledger entry found for '{tx_ref}'.")
     return json.dumps(record)
 
 
 # The "phone book": maps the tool NAME Claude asks for -> the Python function to run.
+
 # This lets the loop call any tool with one line: TOOL_REGISTRY[name](**input).
 TOOL_REGISTRY = {
     "check_switch_status": check_switch_status,
@@ -128,7 +132,9 @@ tools = [
 
 # The ONLY values allowed for each status field. Anything else is impossible.
 SWITCH_STATUSES = ["SUCCESS", "TIMEOUT", "FAILED", "NOT_FOUND"]
+
 LEDGER_STATUSES = ["POSTED", "PENDING_SETTLEMENT", "REVERSED", "NOT_POSTED", "NOT_FOUND"]
+
 ACTIONS = [
     "NONE",                    # systems agree, nothing to fix
     "WAIT_FOR_SETTLEMENT",     # money moved, ledger will catch up
@@ -174,7 +180,10 @@ SYSTEM_PROMPT = (
     "For the given transaction reference, ALWAYS check both the switch and the core ledger, "  # process
     "then report. State facts ONLY from tool results; if a tool says not found, use NOT_FOUND. "  # grounding
     "A reconciliation_break is true only when the two systems disagree about whether money moved. "  # business rule
-    "You cannot post, reverse or refund - recommended_action is advice for a human."  # limits
+    "You cannot post, reverse or refund - recommended_action is advice for a human. "  # limits
+    # HUMAN TOUCH: the schema fixes the SHAPE, but the summary's TONE is still ours to set.
+    "Write the summary like a helpful, calm colleague talking to the operator: plain words, "
+    "no jargon, and say clearly what (if anything) they should do next."  # tone
 )
 
 
@@ -245,13 +254,72 @@ def reconcile(tx_ref: str, max_turns: int = 6) -> ReconciliationReport:
 
 
 # =====================================================================
-# --- 4. CLI ---
+# --- 4. HUMAN TOUCH: turning the report into something a person enjoys reading ---
+# The JSON is for MACHINES (databases, dashboards). A person at a terminal deserves
+# plain words. Because the report is a typed object with FIXED values (enum/Literal),
+# we can safely map each value to a friendly phrase with a simple dictionary.
+# =====================================================================
+
+# Each machine value -> (icon, plain-English meaning). Keys match the enums above exactly.
+SWITCH_WORDS = {
+    "SUCCESS":   ("✅", "the payment went through"),
+    "TIMEOUT":   ("⏳", "no final answer yet (it timed out)"),
+    "FAILED":    ("❌", "the payment failed"),
+    "NOT_FOUND": ("❓", "we couldn't find it"),
+}
+LEDGER_WORDS = {
+    "POSTED":             ("✅", "booked on the customer's account"),
+    "PENDING_SETTLEMENT": ("⏳", "waiting to settle"),
+    "REVERSED":           ("↩️", "reversed"),
+    "NOT_POSTED":         ("➖", "not booked"),
+    "NOT_FOUND":          ("❓", "we couldn't find it"),
+}
+ACTION_WORDS = {
+    "NONE":                   "Nothing to do - all good here. 🙂",
+    "WAIT_FOR_SETTLEMENT":    "Give it a little time - the ledger should catch up on its own.",
+    "QUERY_SWITCH":           "Please check with the switch to confirm the final outcome.",
+    "ESCALATE_TO_RECON_TEAM": "Please pass this to the reconciliation team - it needs a human fix.",
+    "CONFIRM_REFERENCE":      "Could you double-check the reference with the customer?",
+}
+
+# What a real reference looks like: "TXN" + exactly 4 digits (any case, e.g. txn1003).
+REF_PATTERN = re.compile(r"^TXN\d{4}$", re.IGNORECASE)
+
+
+def print_report(report: ReconciliationReport) -> None:
+    """Print the validated report as a friendly card instead of raw JSON."""
+    s_icon, s_text = SWITCH_WORDS[report.switch_status]    # safe: value is guaranteed valid
+    l_icon, l_text = LEDGER_WORDS[report.ledger_status]
+
+    print(f"\n  📄 Here's what I found for {report.tx_ref}:")
+    print(f"     {s_icon} Switch : {s_text}")
+    print(f"     {l_icon} Ledger : {l_text}")
+
+    # The headline changes with the most important field: is there a break?
+    if report.reconciliation_break:
+        print("     ⚠️  Heads up: the two systems DISAGREE about this payment.")
+    else:
+        print("     🤝 Good news: both systems agree.")
+
+    print(f"\n  💬 {report.summary}")                        # Claude's own friendly words
+    print(f"  👉 Next step: {ACTION_WORDS[report.recommended_action]}")
+
+    # Still show the machine view, but small and last - it's what a system would store.
+    # print(json.dumps(report.model_dump(), indent=2))     # old: big JSON block
+    print(f"\n  (for systems) {report.model_dump_json()}")
+
+
+# =====================================================================
+# --- 5. CLI ---
 # The little command-line app: type a reference, get a validated report.
 # `if __name__ == "__main__"` = only run this when the file is run directly,
 # not when another file imports reconcile() from it.
 # =====================================================================
 if __name__ == "__main__":
-    print("Structured Reconciliation Agent - type a reference (TXN1001/2/3), or 'exit'.")
+    # print("Structured Reconciliation Agent - type a reference (TXN1001/2/3), or 'exit'.")
+    print("👋 Hi! I'm your reconciliation assistant.")
+    print("   Give me a transaction reference (e.g. TXN1001, TXN1002, TXN1003)")
+    print("   and I'll check the switch and the ledger for you. Type 'exit' to leave.")
     while True:                                        # keep asking until the user quits
         try:
             ref = input("\nTX ref > ").strip()         # read a line, remove spaces at both ends
@@ -261,18 +329,28 @@ if __name__ == "__main__":
             continue
         if ref.lower() in {"exit", "quit"}:            # quit commands, any letter case
             break
+
+        # HUMAN TOUCH + saves money: "hello" is not a reference, so answer kindly
+        # ourselves instead of paying for two tool calls that can only say NOT_FOUND.
+        if not REF_PATTERN.match(ref):
+            print(f"  🙂 Hmm, '{ref}' doesn't look like a transaction reference.")
+            print("     They look like TXN followed by 4 digits, e.g. TXN1003. Want to try again?")
+            continue
+
+        ref = ref.upper()   # "txn1001" -> "TXN1001", so the report always shows the standard form
+
+        print("  🔎 Let me check that for you...")
         try:
             report = reconcile(ref)                    # run the agent -> a ReconciliationReport
         except (ValidationError, RuntimeError, anthropic.APIError) as e:
             # ValidationError = JSON did not match the contract
             # RuntimeError    = bad stop_reason, or too many turns
             # APIError        = network / auth / credit problems
-            print(f"[Error] {e}")                      # report it and carry on with the next ref
+            print(f"  😕 Sorry, something went wrong on my side: {e}")
+            print("     Please try again in a moment.")
             continue
 
-        # The report is now a typed Python object - use its fields directly.
-        # model_dump() turns it back into a dict; indent=2 makes the JSON readable.
-        print(json.dumps(report.model_dump(), indent=2))
-        # Real code can now make decisions from fields, no text parsing needed.
-        if report.reconciliation_break:
-            print(f"  >> BREAK on {report.tx_ref}: {report.recommended_action}")
+        # The report is a typed Python object, so we can turn it into a friendly card.
+        print_report(report)
+
+    print("\n👋 Bye! Thanks for keeping the books balanced.")
