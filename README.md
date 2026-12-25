@@ -3,6 +3,8 @@
 My hands-on learning project: from a first API call to a multi-turn, tool-using
 payment reconciliation agent with memory and guardrails.
 
+**New here? Start with the [Study Guide](STUDY_GUIDE.md):** every topic in order, with the file to run for each.
+
 ## Project files
 
 | File | What it is |
@@ -14,6 +16,10 @@ payment reconciliation agent with memory and guardrails.
 | `tooluse_beta.py` | **The same agent built with the SDK Tool Runner:** full visible chat history and guardrails |
 | `tooluse_structured.py` | Roadmap step 1: the agent returns validated JSON reports (structured outputs) |
 | `roadmap/` | Roadmap steps 2–6: human-in-the-loop, audit log, MCP, evaluation, security (see `roadmap/README.md`) |
+| `advanced/` | One tested example per skill gap: budgets, failure stops, caching, memory summaries, reflection, embeddings, multi-agent, observability, a FastAPI WhatsApp webhook, an ICM pipeline (see `advanced/README.md`) |
+| `knowledge/` | My knowledge base: foundations, agents, patterns, RAG/MCP/A2A, safety, production, interview Q&A (see `knowledge/README.md`) |
+| `CONCEPTS.md` | Reference guide: how context engineering, RAG, MCP, skills, harness, multi-agent, evals, LLM as a judge and observability fit together |
+| `concepts/` | Demos on a fake solar shop: `rag_demo.py` (RAG WhatsApp-style assistant) and `judge_demo.py` (LLM as a judge, with calibration) |
 | `lessons/` | Step-by-step tutorial lessons 01–06 (see `lessons/README.md`) |
 | `CHAT/` | Saved chat histories (JSON) |
 
@@ -79,7 +85,7 @@ In the agents: type a transaction reference (`TXN1001`, `TXN1002`, `TXN1003`),
 - Python details: `+` versus `append` versus `extend`, and why the history only changes **after** a turn succeeds.
 
 ### Reference: manual loop or Tool Runner?
-
+ 
 | Use the **manual loop** when... | Use the **Tool Runner** (`@beta_tool`) when... |
 |---|---|
 | You need to check or stop things between steps: approvals, audit logs, validation | You just want the tools run and the final answer |
